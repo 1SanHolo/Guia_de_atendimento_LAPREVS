@@ -555,6 +555,9 @@
           <button onclick="exportarAtendimentosCsv()" class="text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition flex items-center gap-1.5">
             <span>📥</span> Exportar CSV
           </button>
+          <button onclick="padronizarNomesCadastrados()" class="text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 px-3.5 py-2 rounded-xl transition flex items-center gap-1.5" title="Corrige MAIÚSCULAS/minúsculas dos nomes já cadastrados">
+            <span>🔤</span> Padronizar nomes
+          </button>
         </div>
       </div>
 
@@ -633,6 +636,14 @@
               <option value="Encaminhamento INSS (Requerimento / Cópia)">Encaminhamento INSS</option>
               <option value="Encaminhamento DPU / DPE">Encaminhamento DPU / DPE</option>
               <option value="Consulta Processual / Orientação">Consulta Processual / Orientação</option>
+              <option value="Requerimento Administrativo (Meu INSS / 135)">Requerimento Administrativo (Meu INSS / 135)</option>
+              <option value="Aguardando Documentos / Retorno Agendado">Aguardando Documentos / Retorno Agendado</option>
+              <option value="Acerto de CNIS / Vínculos">Acerto de CNIS / Vínculos</option>
+              <option value="Encaminhamento CREAS / Assistência Social">Encaminhamento CREAS / Assistência Social</option>
+              <option value="Encaminhamento Justiça do Trabalho / MPT">Encaminhamento Justiça do Trabalho / MPT</option>
+              <option value="Encaminhamento Ouvidoria / Fala.BR">Encaminhamento Ouvidoria / Fala.BR</option>
+              <option value="Encaminhamento Ministério Público / Procon">Encaminhamento Ministério Público / Procon</option>
+              <option value="Orientação sem Encaminhamento">Orientação sem Encaminhamento</option>
             </select>
           </div>
         </div>
@@ -3005,10 +3016,80 @@
     }
 
     function salvarNovoAtendimento(e) {
+          /* ===== Fase 1B: nomes padronizados, CPF mascarado, datas da agenda ===== */
+    function padronizarNome(txt) {
+      const particulas = ['da', 'de', 'do', 'das', 'dos', 'e', 'di', 'du', 'del', 'della'];
+      return String(txt || '').trim().replace(/\s+/g, ' ').toLowerCase().split(' ').map((p, i) => {
+        if (i > 0 && particulas.includes(p)) return p;
+        return p.replace(/(^|['’\-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
+      }).join(' ');
+    }
+
+    function mascararDocumento(doc) {
+      const texto = String(doc || '');
+      const num = texto.replace(/\D/g, '');
+      if (num.length === 11) return `***.${num.slice(3, 6)}.${num.slice(6, 9)}-**`;
+      return texto.length > 4 ? '•••' + texto.slice(-4) : texto;
+    }
+
+    function hojeIsoLocal() {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function mensagemDataRetornoInvalida(iso) {
+      if (!iso) return 'Informe a data do retorno.';
+      const [a, m, d] = iso.split('-').map(Number);
+      const data = new Date(a, m - 1, d);
+      const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+      if (data < hoje) return 'A data do retorno já passou. Escolha uma terça-feira a partir de hoje.';
+      const limite = new Date(hoje); limite.setMonth(limite.getMonth() + 12);
+      if (data > limite) return 'A data está a mais de 12 meses. Confira o ano digitado.';
+      return '';
+    }
+
+    function padronizarNomesCadastrados() {
+      const mudancas = [];
+      estadoApp.atendimentos.forEach(c => {
+        const novo = padronizarNome(c.nome);
+        if (novo && novo !== c.nome) mudancas.push({ alvo: c, tipo: 'caso', antes: c.nome, depois: novo });
+      });
+      (estadoApp.retornos || []).forEach(r => {
+        const novo = padronizarNome(r.nome);
+        if (novo && novo !== r.nome) mudancas.push({ alvo: r, tipo: 'retorno', antes: r.nome, depois: novo });
+      });
+      if (mudancas.length === 0) { mostrarNotificacao('Todos os nomes já estão padronizados.'); return; }
+      const exemplos = mudancas.slice(0, 5).map(m => `• ${m.antes} → ${m.depois}`).join('\n');
+      if (!confirm(`${mudancas.length} nome(s) serão padronizados (Maiúscula Inicial):\n\n${exemplos}${mudancas.length > 5 ? '\n...' : ''}\n\nContinuar?`)) return;
+      mudancas.forEach(m => {
+        if (m.tipo === 'caso') {
+          if (!m.alvo.andamentos) m.alvo.andamentos = [];
+          m.alvo.andamentos.push({
+            data: new Date().toLocaleDateString('pt-BR'),
+            atendente: 'Sistema',
+            descricao: `Nome padronizado (antes: "${m.antes}").`
+          });
+        }
+        m.alvo.nome = m.depois;
+      });
+      salvarAtendimentosLocais();
+      if (typeof salvarRetornosLocais === 'function') salvarRetornosLocais();
+      renderizarTabelaAtendimentos();
+      renderizarGridCasos();
+      renderizarTabelaRetornos();
+      mostrarNotificacao(`✓ ${mudancas.length} nome(s) padronizado(s).`);
+    }
       e.preventDefault();
       const objSel = document.getElementById('reg-objeto').value;
       const objEsp = document.getElementById('reg-objeto-especifico').value.trim();
       const objFinal = (objSel === 'Outros' && objEsp) ? `Outros: ${objEsp}` : objSel;
+      const docNumDigitado = document.getElementById('reg-cpf').value.replace(/\D/g, '');
+      const jaCadastrados = docNumDigitado ? estadoApp.atendimentos.filter(a => String(a.doc || '').replace(/\D/g, '') === docNumDigitado) : [];
+      if (jaCadastrados.length > 0) {
+        const u = jaCadastrados[0];
+        const aviso = `Já existe atendimento com este documento:\n\n• ${u.nome} — ${u.data} — ${u.objeto}${jaCadastrados.length > 1 ? `\n(e mais ${jaCadastrados.length - 1})` : ''}\n\nRegistrar mesmo assim, como novo atendimento da mesma pessoa?`;
+        if (!confirm(aviso)) return;
+      }
 
       const novo = {
         id: Date.now(),
@@ -3075,7 +3156,7 @@
             <div class="flex items-start justify-between gap-2">
               <div>
                 <h3 class="text-sm font-bold text-slate-900 leading-tight">${caso.nome}</h3>
-                <span class="text-[11px] text-slate-500 font-mono">${caso.tipoDoc || 'CPF'}: ${caso.doc}</span>
+                <span class="text-[11px] text-slate-500 font-mono">${caso.tipoDoc || 'CPF'}: ${mascararDocumento(caso.doc)}</span>
               </div>
               <span class="text-[10px] font-bold px-2 py-0.5 rounded-full ${caso.arquivado ? 'bg-slate-100 text-slate-600' : 'bg-sky-50 text-sky-800'}">${caso.arquivado ? 'Arquivado' : caso.statusInss}</span>
             </div>
@@ -3089,7 +3170,7 @@
               <button onclick="abrirFichaCasoModal(${caso.id})" class="text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 px-3 py-1.5 rounded-xl transition">📜 Ficha (${caso.andamentos ? caso.andamentos.length : 0})</button>
               <button onclick="solicitarConfirmacaoArquivamento(${caso.id})" class="text-xs font-semibold ${caso.arquivado ? 'text-sky-700 bg-sky-50 border border-sky-200' : 'text-amber-700 bg-amber-50 border border-amber-200'} px-2.5 py-1.5 rounded-xl transition">${caso.arquivado ? '↩️ Reativar' : '📁 Arquivar'}</button>
             </div>
-            <button onclick="carregarAssistidoNasAbas(${caso.id})" class="text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 rounded-xl border border-sky-200 transition">➡️ Usar</button>
+            <button onclick="carregarAssistidoNasAbas(${caso.id})" class="text-xs font-bold text-sky-700 bg-sky-50 hover:bg-sky-100 px-3 py-1.5 rounded-xl border border-sky-200 transition" title="Carregar este assistido nas petições e guias">➡️ Usar dados</button>
           </div>
         </div>
       `).join('');
@@ -3112,7 +3193,7 @@
         <tr class="hover:bg-slate-50 transition border-b border-slate-100">
           <td class="p-3 text-slate-500">${at.data}</td>
           <td class="p-3 font-bold text-slate-900">${at.nome}</td>
-          <td class="p-3"><span class="bg-slate-100 px-1.5 py-0.5 rounded text-[11px] font-mono">${at.doc}</span></td>
+          <td class="p-3"><span class="bg-slate-100 px-1.5 py-0.5 rounded text-[11px] font-mono">${mascararDocumento(at.doc)}</span></td>
           <td class="p-3 font-medium text-slate-800">${at.objeto}</td>
           <td class="p-3"><span class="text-[10px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-700">${at.statusInss}</span></td>
           <td class="p-3 text-sky-800 font-semibold">${at.providencia}</td>
@@ -3120,7 +3201,7 @@
           <td class="p-3 text-right">
             <div class="flex items-center justify-end gap-1.5">
               <button onclick="abrirFichaCasoModal(${at.id})" class="text-[11px] font-semibold bg-slate-100 px-2 py-1 rounded border border-slate-200">Ficha</button>
-              <button onclick="carregarAssistidoNasAbas(${at.id})" class="text-[11px] font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded border border-sky-200">Usar Dados</button>
+              <button onclick="carregarAssistidoNasAbas(${at.id})" class="text-[11px] font-semibold text-sky-700 bg-sky-50 px-2 py-1 rounded border border-sky-200" title="Carregar este assistido nas petições e guias">Usar dados</button>
             </div>
           </td>
         </tr>
@@ -3283,13 +3364,20 @@
       const objSel = v('ed-objeto');
       const objeto = (objSel === 'Outros' && v('ed-objeto-outro')) ? `Outros: ${v('ed-objeto-outro')}` : objSel;
       const novos = {
-        nome: v('ed-nome'), tipoDoc, doc, telefone: v('ed-telefone'), objeto,
+        nome: padronizarNome(v('ed-nome')), tipoDoc, doc, telefone: v('ed-telefone'), objeto,
         statusInss: v('ed-status-inss'), providencia: v('ed-providencia'),
         atendente: v('ed-atendente'), observacoes: v('ed-observacoes') || 'Sem anotações.'
       };
       const rotulos = { nome: 'nome', tipoDoc: 'tipo de documento', doc: 'documento', telefone: 'telefone', objeto: 'objeto', statusInss: 'situação INSS', providencia: 'providência', atendente: 'responsável', observacoes: 'observações' };
       const alterados = Object.keys(novos).filter(k => (caso[k] || '') !== novos[k]);
       if (alterados.length === 0) { cancelarEdicaoCaso(); mostrarNotificacao('Nenhuma alteração feita.'); return; }
+      if (alterados.includes('doc')) {
+        const num = doc.replace(/\D/g, '');
+        const outro = estadoApp.atendimentos.find(a => a.id !== id && String(a.doc || '').replace(/\D/g, '') === num);
+        if (outro && !confirm(`Este documento já consta no atendimento de ${outro.nome} (${outro.data}).\n\nSalvar mesmo assim?`)) return;
+      }
+      const resumirValor = (x) => { const t = String(x || '').trim() || '(vazio)'; return t.length > 60 ? t.slice(0, 57) + '...' : t; };
+      const detalhesAlteracao = alterados.map(k => `${rotulos[k]}: "${resumirValor(caso[k])}" → "${resumirValor(novos[k])}"`);
 
       const docAntigo = caso.doc;
       const nomeAntigo = caso.nome;
@@ -3298,7 +3386,7 @@
       caso.andamentos.push({
         data: new Date().toLocaleDateString('pt-BR'),
         atendente: v('ed-editor') || 'Acadêmico(a)',
-        descricao: `Cadastro corrigido (${alterados.map(k => rotulos[k]).join(', ')}).`
+        descricao: `Cadastro corrigido — ${detalhesAlteracao.join('; ')}.`
       });
 
       // Retornos agendados guardam cópia de nome/telefone: manter coerente
@@ -3522,10 +3610,12 @@
     function salvarNovoAgendamentoRetorno(e) {
       e.preventDefault();
       const casoId = document.getElementById('retorno-caso-select').value;
+      const erroData = mensagemDataRetornoInvalida(document.getElementById('retorno-data').value);
+      if (erroData) { mostrarNotificacao('⚠️ ' + erroData, '!'); return; }
       const novo = {
         id: Date.now(),
         casoId: casoId ? Number(casoId) : null,
-        nome: document.getElementById('retorno-nome').value.trim(),
+        nome: padronizarNome(document.getElementById('retorno-nome').value),
         telefone: document.getElementById('retorno-telefone').value.trim(),
         data: document.getElementById('retorno-data').value,
         horario: document.getElementById('retorno-horario').value,
@@ -3598,7 +3688,7 @@
               <button onclick="copiarMensagemWhatsAppRetorno(${r.id})" class="text-[11px] font-semibold text-emerald-700 bg-emerald-50 px-2 py-1 rounded border border-emerald-200" title="Copiar Lembrete WhatsApp">💬 WhatsApp</button>
               <button onclick="imprimirComprovanteAgendamento(${r.id})" class="text-[11px] font-bold text-sky-800 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 rounded border border-sky-200" title="Imprimir Bilhete Didático para o Assistido">📄 Bilhete do Assistido</button>
               <button onclick="alternarStatusRetorno(${r.id})" class="text-[11px] font-semibold bg-slate-100 px-2 py-1 rounded border border-slate-200">${r.status === 'Agendado' ? '✓ Atendido' : '↩️ Reabrir'}</button>
-              <button onclick="excluirRetorno(${r.id})" class="text-rose-500 hover:text-rose-700 font-bold px-1.5">✕</button>
+              <button onclick="if (confirm('Remover este agendamento?')) excluirRetorno(${r.id})" class="text-rose-500 hover:text-rose-700 font-bold px-1.5">✕</button>
             </div>
           </td>
         </tr>
@@ -5487,7 +5577,7 @@ Requerente em Causa Própria (Jus Postulandi – Apoio LAPREVS/UFMS)`;
       if (document.getElementById('termo-data-atual')) document.getElementById('termo-data-atual').textContent = hojeObj.toLocaleDateString('pt-BR');
       if (document.getElementById('retorno-data')) {
         const dataInicialRetorno = (hojeObj.getDay() === 2) ? hoje : obterProximaTercaFeiraIso(hojeObj);
-        document.getElementById('retorno-data').value = dataInicialRetorno;
+        document.getElementById('retorno-data').min = hojeIsoLocal();
       }
     }
 
