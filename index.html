@@ -3015,7 +3015,6 @@
       mostrarNotificacao(`✓ ${sucessos} de ${casos.length} atendimento(s) enviados para a planilha!`);
     }
 
-    function salvarNovoAtendimento(e) {
           /* ===== Fase 1B: nomes padronizados, CPF mascarado, datas da agenda ===== */
     function padronizarNome(txt) {
       const particulas = ['da', 'de', 'do', 'das', 'dos', 'e', 'di', 'du', 'del', 'della'];
@@ -3079,6 +3078,8 @@
       renderizarTabelaRetornos();
       mostrarNotificacao(`✓ ${mudancas.length} nome(s) padronizado(s).`);
     }
+
+     function salvarNovoAtendimento(e) {
       e.preventDefault();
       const objSel = document.getElementById('reg-objeto').value;
       const objEsp = document.getElementById('reg-objeto-especifico').value.trim();
@@ -3094,7 +3095,7 @@
       const novo = {
         id: Date.now(),
         data: new Date().toLocaleDateString('pt-BR'),
-        nome: document.getElementById('reg-nome').value.trim(),
+        nome: padronizarNome(document.getElementById('reg-nome').value),
         tipoDoc: document.getElementById('reg-tipo-doc').value,
         doc: document.getElementById('reg-cpf').value.trim(),
         telefone: document.getElementById('reg-telefone').value.trim(),
@@ -5577,6 +5578,7 @@ Requerente em Causa Própria (Jus Postulandi – Apoio LAPREVS/UFMS)`;
       if (document.getElementById('termo-data-atual')) document.getElementById('termo-data-atual').textContent = hojeObj.toLocaleDateString('pt-BR');
       if (document.getElementById('retorno-data')) {
         const dataInicialRetorno = (hojeObj.getDay() === 2) ? hoje : obterProximaTercaFeiraIso(hojeObj);
+        document.getElementById('retorno-data').value = dataInicialRetorno;
         document.getElementById('retorno-data').min = hojeIsoLocal();
       }
     }
